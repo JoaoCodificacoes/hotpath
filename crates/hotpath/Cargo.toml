@@ -11,3 +11,15 @@ rust-version.workspace = true
 hotpath-alloc.workspace = true
 hotpath-attr.workspace = true
 hotpath-rt.workspace = true
+
+[dev-dependencies]
+criterion = "0.5"
+hotpath-alloc.workspace = true
+
+[[bench]]
+name = "trap"
+harness = false
+
+[[bench]]
+name = "system"
+harness = false

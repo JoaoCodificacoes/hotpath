@@ -29,7 +29,8 @@ pub struct GateReport {
 impl GateReport {
     pub(crate) fn from_armed(site: &'static str, armed: &Armed) -> GateReport {
         let alloc_violations = if armed.deny_alloc {
-            (hotpath_alloc::violation::count().saturating_sub(armed.violations_at_arm)) as u64
+            (hotpath_alloc::violation::count_thread().saturating_sub(armed.violations_at_arm))
+                as u64
         } else {
             0
         };

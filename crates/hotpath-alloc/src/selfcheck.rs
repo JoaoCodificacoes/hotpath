@@ -39,8 +39,19 @@ pub fn verify_installed() -> Result<(), SelfCheckError> {
     arm();
     let layout = Layout::new::<[u8; 16]>();
     // SAFETY: layout has non-zero size, pointer comes from alloc.
+    // The pointer is black_boxed: without an observable use, LLVM can
+    // inline TrapAlloc down to a malloc/free pair and DCE the entire
+    // canary in optimized builds, making a healthy allocator look missing.
     let canary = unsafe { alloc(layout) };
+    // Volatile read: observable use that neither LLVM can elide nor is
+    // newer than the 1.65 MSRV (std::hint::black_box is 1.66).
+    let observed = if canary.is_null() {
+        0
+    } else {
+        unsafe { std::ptr::read_volatile(canary) }
+    };
     let moved = crate::violation::count() - before;
+    let _ = observed;
     if !canary.is_null() {
         unsafe { dealloc(canary, layout) };
     }

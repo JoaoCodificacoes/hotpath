@@ -85,11 +85,19 @@ static BACKTRACE: Mutex<Option<(usize, String)>> = Mutex::new(None);
 
 thread_local! {
     static RECORDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static THREAD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Total number of violations recorded (process-wide, never reset by wraps).
 pub fn count() -> usize {
     TOTAL.load(Ordering::Relaxed)
+}
+
+/// Violations recorded by the CURRENT thread. Gates arm per thread, so
+/// enforcement deltas must count per thread too: a process-wide delta
+/// would attribute other threads' violations to this gate.
+pub fn count_thread() -> usize {
+    THREAD_COUNT.with(|c| c.get())
 }
 
 /// Enable or disable backtrace capture on recorded violations.
@@ -118,6 +126,7 @@ pub fn reset() {
     ring.next_idx = 0;
     ring.slots = [Slot::EMPTY; MAX_RECORDS];
     TOTAL.store(0, Ordering::Relaxed);
+    THREAD_COUNT.with(|c| c.set(0));
     *BACKTRACE.lock().unwrap() = None;
 }
 
@@ -136,6 +145,7 @@ pub fn record(layout: Layout) {
             Ok(mut ring) => {
                 let seq = ring.push(layout.size(), layout.align());
                 TOTAL.fetch_add(1, Ordering::Relaxed);
+                THREAD_COUNT.with(|c| c.set(c.get() + 1));
                 seq
             }
             Err(_) => return,

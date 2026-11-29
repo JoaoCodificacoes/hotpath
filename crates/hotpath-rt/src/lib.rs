@@ -65,7 +65,7 @@ impl Gate {
                 } else {
                     rusage::Rusage::default()
                 },
-                violations_at_arm: hotpath_alloc::violation::count(),
+                violations_at_arm: hotpath_alloc::violation::count_thread(),
             }),
         }
     }
