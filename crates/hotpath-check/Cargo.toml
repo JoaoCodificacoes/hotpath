@@ -1,0 +1,14 @@
+[package]
+name = "hotpath-check"
+description = "CLI gate runner for CI: fails the build when hot-path invariants are violated"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "hotpath-check"
+path = "src/main.rs"
+
+[dependencies]

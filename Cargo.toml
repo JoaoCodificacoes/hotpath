@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hotpath",
+    "crates/hotpath-alloc",
+    "crates/hotpath-attr",
+    "crates/hotpath-check",
+    "crates/hotpath-rt",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/JoaoCodificacoes/hotpath"
+rust-version = "1.65"
+
+[workspace.dependencies]
+hotpath-alloc = { path = "crates/hotpath-alloc", version = "0.1.0" }
+hotpath-attr = { path = "crates/hotpath-attr", version = "0.1.0" }
+hotpath-rt = { path = "crates/hotpath-rt", version = "0.1.0" }
+
+[profile.release]
+debug = true
+lto = "thin"

@@ -1,0 +1,13 @@
+[package]
+name = "hotpath"
+description = "Enforceable hot-path invariants for Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hotpath-alloc.workspace = true
+hotpath-attr.workspace = true
+hotpath-rt.workspace = true

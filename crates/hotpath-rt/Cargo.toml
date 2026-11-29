@@ -1,0 +1,10 @@
+[package]
+name = "hotpath-rt"
+description = "Runtime for hotpath gates: thread-local guards and violation reporting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
