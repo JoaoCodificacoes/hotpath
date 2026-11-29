@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn disarmed_alloc_succeeds() {
         assert!(!is_armed());
-        let v = vec![0u8; 16];
-        assert_eq!(v.len(), 16);
+        let v: Box<[u8]> = vec![0u8; 4096].into_boxed_slice();
+        assert_eq!(v.len(), 4096);
     }
 }

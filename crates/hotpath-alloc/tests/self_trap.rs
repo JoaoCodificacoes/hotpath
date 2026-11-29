@@ -8,7 +8,7 @@ static TRAP: hotpath_alloc::TrapAlloc = hotpath_alloc::TrapAlloc;
 fn gate_catches_planted_allocation() {
     hotpath_alloc::violation::reset();
     hotpath_alloc::arm();
-    let _planted = vec![0u8; 32];
+    let _planted: Box<[u8]> = vec![0u8; 4096].into_boxed_slice();
     hotpath_alloc::disarm();
     assert!(
         hotpath_alloc::violation::count() >= 1,

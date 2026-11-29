@@ -6,8 +6,8 @@
 //! allocate). Backtrace capture and reporting happen later, off this path.
 
 use std::alloc::Layout;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 /// Maximum number of violations retained before the ring wraps.
 /// Oldest records are overwritten; the total count keeps climbing.
@@ -152,8 +152,16 @@ mod tests {
         assert_eq!(
             recs,
             vec![
-                Violation { size: 32, align: 8, seq: 1 },
-                Violation { size: 1024, align: 4, seq: 2 },
+                Violation {
+                    size: 32,
+                    align: 8,
+                    seq: 1
+                },
+                Violation {
+                    size: 1024,
+                    align: 4,
+                    seq: 2
+                },
             ]
         );
         reset();
@@ -173,7 +181,11 @@ mod tests {
         assert_eq!(recs[0].size, 7);
         assert_eq!(
             recs.last().unwrap(),
-            &Violation { size: MAX_RECORDS + 6, align: 1, seq: MAX_RECORDS + 6 }
+            &Violation {
+                size: MAX_RECORDS + 6,
+                align: 1,
+                seq: MAX_RECORDS + 6
+            }
         );
         reset();
     }
