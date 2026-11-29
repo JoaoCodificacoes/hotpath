@@ -1,6 +1,9 @@
 //! Resource-usage snapshots: page faults and context-switch counters via
 //! `getrusage(2)` (Unix, std-only via a raw extern declaration; no libc
-//! dependency).
+//! dependency). Counters are thread-scoped on Linux (`RUSAGE_THREAD`),
+//! matching the thread-local armed flag; other Unix falls back to the
+//! process-wide `RUSAGE_SELF` with the caveat that concurrent threads can
+//! pollute the delta there.
 //!
 //! Involuntary context switches are recorded but never gated on: on shared
 //! CI machines even an empty loop gets preempted, so gating on them would
@@ -66,7 +69,13 @@ mod imp {
         fn getrusage(who: c_int, usage: *mut LibcRusage) -> c_int;
     }
 
+    #[cfg(not(target_os = "linux"))]
     const RUSAGE_SELF: c_int = 0;
+    // Thread-scoped counters (Linux): the gate's armed flag is thread-local,
+    // so the rusage deltas it gates on must be thread-local too; process-wide
+    // RUSAGE_SELF would attribute other threads' first-touch faults to this
+    // gate and make clean passes flaky on busy machines.
+    const RUSAGE_THREAD: c_int = 1;
 
     pub fn snapshot() -> Rusage {
         let mut ru = LibcRusage {
@@ -87,9 +96,13 @@ mod imp {
             ru_nvcsw: 0,
             ru_nivcsw: 0,
         };
-        // SAFETY: fully-initialized out-param, RUSAGE_SELF is valid.
-        let rc = unsafe { getrusage(RUSAGE_SELF, &mut ru) };
-        assert_eq!(rc, 0, "getrusage(RUSAGE_SELF) failed");
+        #[cfg(target_os = "linux")]
+        let who = RUSAGE_THREAD;
+        #[cfg(not(target_os = "linux"))]
+        let who = RUSAGE_SELF;
+        // SAFETY: fully-initialized out-param, who is valid.
+        let rc = unsafe { getrusage(who, &mut ru) };
+        assert_eq!(rc, 0, "getrusage failed");
         Rusage {
             minor_faults: ru.ru_minflt.max(0) as u64,
             major_faults: ru.ru_majflt.max(0) as u64,

@@ -72,3 +72,73 @@ fn planted_alloc_carries_backtrace_of_the_gate_site() {
     );
     hotpath_alloc::violation::reset();
 }
+
+#[test]
+fn trap_fires_across_common_allocation_shapes() {
+    let _g = lock();
+    hotpath_alloc::violation::reset();
+    // Box
+    hotpath_alloc::arm();
+    let _boxed: Box<u64> = Box::new(42);
+    hotpath_alloc::disarm();
+    assert_eq!(hotpath_alloc::violation::count(), 1, "Box::new must trap");
+    // String
+    hotpath_alloc::arm();
+    let _s: String = String::from("hotpath");
+    hotpath_alloc::disarm();
+    assert_eq!(
+        hotpath_alloc::violation::count(),
+        2,
+        "String::from must trap"
+    );
+    // Vec growth
+    hotpath_alloc::arm();
+    let mut v: Vec<u8> = Vec::new();
+    v.push(1);
+    v.reserve(4096);
+    drop(v);
+    hotpath_alloc::disarm();
+    assert!(
+        hotpath_alloc::violation::count() >= 3,
+        "Vec growth must trap"
+    );
+    // Allocation inside a closure body. (Note: a `move` closure capturing
+    // an already-boxed value only moves the pointer — no allocation. What
+    // allocates is work performed inside the closure.)
+    hotpath_alloc::violation::reset();
+    hotpath_alloc::arm();
+    let in_closure = || {
+        let grown: Vec<u8> = vec![0u8; 512];
+        grown.len()
+    };
+    let n = in_closure();
+    hotpath_alloc::disarm();
+    assert_eq!(n, 512);
+    assert!(
+        hotpath_alloc::violation::count() >= 1,
+        "allocation inside a closure body must trap"
+    );
+    hotpath_alloc::violation::reset();
+}
+
+#[test]
+fn selfcheck_canary_passes_and_leaves_no_residue() {
+    let _g = lock();
+    hotpath_alloc::violation::reset();
+    // The integration test binary HAS TrapAlloc installed: the canary must
+    // pass, record its own violation, and roll it back cleanly.
+    let before = hotpath_alloc::violation::count();
+    hotpath_alloc::selfcheck::verify_installed().expect("TrapAlloc is installed here");
+    assert!(hotpath_alloc::selfcheck::checked(), "checked flag set");
+    assert_eq!(
+        hotpath_alloc::violation::count(),
+        before,
+        "canary violation must be rolled back"
+    );
+    assert!(!hotpath_alloc::is_armed(), "canary must disarm");
+    assert!(hotpath_alloc::violation::records().is_empty());
+    // Idempotent second call: no new violations.
+    hotpath_alloc::selfcheck::verify_installed().unwrap();
+    assert_eq!(hotpath_alloc::violation::count(), before);
+    hotpath_alloc::violation::reset();
+}

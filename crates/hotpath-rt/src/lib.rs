@@ -40,9 +40,13 @@ impl Gate {
     }
 
     /// Arm with a human-readable site label used in reports.
+    ///
+    /// If `Alloc` is denied, runs the one-time anti-vacuity self-check
+    /// first: a gate whose trap cannot fire must never be handed out.
     pub fn arm_at(site: &'static str, deny: &[Deny]) -> Gate {
         let deny_alloc = deny.contains(&Deny::Alloc);
         if deny_alloc {
+            hotpath_alloc::selfcheck::verify_installed_or_panic();
             hotpath_alloc::arm();
         }
         Gate {
@@ -107,4 +111,50 @@ impl Drop for Gate {
 
 fn enforcement_enabled() -> bool {
     !matches!(std::env::var("HOTPATH_ENFORCE").as_deref(), Ok("0"))
+}
+
+#[cfg(test)]
+mod tests {
+    // These unit tests run in the rt lib test binary, which deliberately
+    // does NOT install TrapAlloc: arming an Alloc gate here must fail the
+    // anti-vacuity self-check with the actionable message.
+    use super::*;
+
+    #[test]
+    fn arming_alloc_gate_without_trapalloc_panics_with_install_hint() {
+        let result = std::panic::catch_unwind(|| {
+            let _gate = Gate::arm_at("test::vacuous", &[Deny::Alloc]);
+        });
+        let err = result.expect_err("arm must fail: TrapAlloc is not installed");
+        let msg = err
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        assert!(
+            msg.contains("TrapAlloc is not installed"),
+            "panic must explain the missing global allocator, got: {msg}"
+        );
+        assert!(
+            msg.contains("#[global_allocator]"),
+            "panic must show the fix, got: {msg}"
+        );
+    }
+
+    #[test]
+    fn faults_gate_without_alloc_denial_works_without_trapalloc() {
+        // Gates that do not deny Alloc must not require the trap allocator.
+        // The first Faults gate in a process pays one-off lazy-init page
+        // faults (thread-local, PLT first-touch) and enforcement panics on
+        // them; the warmup catches that so the measured pass can be clean.
+        let warmup = Gate::arm_at("test::warmup", &[Deny::Faults]);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| warmup.check()));
+        let gate = Gate::arm_at("test::no_alloc", &[Deny::Faults]);
+        gate.check();
+        let report = crate::report::last().expect("report recorded");
+        assert!(
+            !report.is_violation(),
+            "warm clean pass must not violate: {report}"
+        );
+    }
 }

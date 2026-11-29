@@ -46,6 +46,7 @@ unsafe impl GlobalAlloc for TrapAlloc {
     }
 }
 
+pub mod selfcheck;
 pub mod violation;
 
 #[cfg(test)]

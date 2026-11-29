@@ -158,6 +158,24 @@ pub fn record(layout: Layout) {
     });
 }
 
+/// Roll back the most recent violation (canary self-check bookkeeping).
+/// Best-effort against concurrent recorders; intended for the one-time
+/// installation canary, whose record is the latest.
+pub fn rollback_last() {
+    if let Ok(mut ring) = RING.lock() {
+        if ring.next_seq > 0 {
+            ring.next_seq -= 1;
+            ring.next_idx = (ring.next_idx + MAX_RECORDS - 1) % MAX_RECORDS;
+            let idx = ring.next_idx;
+            ring.slots[idx] = Slot::EMPTY;
+            TOTAL.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    if let Ok(mut slot) = BACKTRACE.try_lock() {
+        *slot = None;
+    }
+}
+
 /// Copy of all retained violations, oldest first (allocates; call while
 /// disarmed). Sequences are contiguous unless the ring wrapped.
 pub fn records() -> Vec<Violation> {
