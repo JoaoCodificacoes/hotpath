@@ -3,10 +3,17 @@
 //! The record path runs inside `GlobalAlloc::alloc`, so it must never
 //! allocate itself. Violations are copied into a preallocated static ring
 //! buffer under a std `Mutex` (const-constructed, locking does not
-//! allocate). Backtrace capture and reporting happen later, off this path.
+//! allocate).
+//!
+//! Backtrace capture is the one exception: capturing a backtrace
+//! inherently allocates. It runs under the recursion guard, so the nested
+//! allocation is served by the system allocator and not re-counted. It is
+//! captured for at most the first violation per arm cycle to bound the
+//! cost of a violation storm.
 
 use std::alloc::Layout;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::backtrace::Backtrace;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Maximum number of violations retained before the ring wraps.
@@ -29,6 +36,7 @@ struct Slot {
     used: bool,
     size: usize,
     align: usize,
+    seq: usize,
 }
 
 impl Slot {
@@ -36,6 +44,7 @@ impl Slot {
         used: false,
         size: 0,
         align: 0,
+        seq: 0,
     };
 }
 
@@ -55,19 +64,24 @@ impl Ring {
         }
     }
 
-    fn push(&mut self, size: usize, align: usize) {
+    fn push(&mut self, size: usize, align: usize) -> usize {
         self.next_seq += 1;
+        let seq = self.next_seq;
         self.slots[self.next_idx] = Slot {
             used: true,
             size,
             align,
+            seq,
         };
         self.next_idx = (self.next_idx + 1) % MAX_RECORDS;
+        seq
     }
 }
 
 static RING: Mutex<Ring> = Mutex::new(Ring::new());
 static TOTAL: AtomicUsize = AtomicUsize::new(0);
+static CAPTURE_BACKTRACES: AtomicBool = AtomicBool::new(true);
+static BACKTRACE: Mutex<Option<(usize, String)>> = Mutex::new(None);
 
 thread_local! {
     static RECORDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -78,6 +92,25 @@ pub fn count() -> usize {
     TOTAL.load(Ordering::Relaxed)
 }
 
+/// Enable or disable backtrace capture on recorded violations.
+/// Capture runs on the violation path (see module docs) and is bounded to
+/// the first violation per arm cycle; disabling it keeps the violation
+/// path allocation-free for pure overhead-sensitive runs.
+pub fn set_capture_backtraces(enabled: bool) {
+    CAPTURE_BACKTRACES.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether backtrace capture is currently enabled.
+pub fn capture_backtraces_enabled() -> bool {
+    CAPTURE_BACKTRACES.load(Ordering::Relaxed)
+}
+
+/// Backtrace (already rendered) attached to the first violation captured
+/// in the most recent arm cycle, with its sequence number, if any.
+pub fn last_backtrace() -> Option<(usize, String)> {
+    BACKTRACE.lock().unwrap().clone()
+}
+
 /// Reset the ring and counters (test helper; requires no gate armed).
 pub fn reset() {
     let mut ring = RING.lock().unwrap();
@@ -85,22 +118,35 @@ pub fn reset() {
     ring.next_idx = 0;
     ring.slots = [Slot::EMPTY; MAX_RECORDS];
     TOTAL.store(0, Ordering::Relaxed);
+    *BACKTRACE.lock().unwrap() = None;
 }
 
 /// Record a violation. Must not allocate: constant work, static storage.
 ///
 /// A recursion guard prevents re-entry: if recording itself trips the trap
-/// allocator (e.g. a poisoned-`Mutex` edge or future change allocates),
-/// the nested allocation proceeds silently instead of recursing.
+/// allocator (e.g. backtrace capture), the nested allocation proceeds
+/// silently instead of recursing or double-counting.
 pub fn record(layout: Layout) {
     RECORDING.with(|rec| {
         if rec.get() {
             return;
         }
         rec.set(true);
-        if let Ok(mut ring) = RING.lock() {
-            ring.push(layout.size(), layout.align());
-            TOTAL.fetch_add(1, Ordering::Relaxed);
+        let seq = match RING.lock() {
+            Ok(mut ring) => {
+                let seq = ring.push(layout.size(), layout.align());
+                TOTAL.fetch_add(1, Ordering::Relaxed);
+                seq
+            }
+            Err(_) => return,
+        };
+        if capture_backtraces_enabled() {
+            let bt = Backtrace::force_capture().to_string();
+            if let Ok(mut slot) = BACKTRACE.lock() {
+                if slot.is_none() {
+                    *slot = Some((seq, bt));
+                }
+            }
         }
         rec.set(false);
     });
@@ -119,7 +165,7 @@ pub fn records() -> Vec<Violation> {
             out.push(Violation {
                 size: slot.size,
                 align: slot.align,
-                seq: ring.next_seq - retained + i + 1,
+                seq: slot.seq,
             });
         }
     }
@@ -148,9 +194,8 @@ mod tests {
         record(layout(32, 8));
         record(layout(1024, 4));
         assert_eq!(count(), 2);
-        let recs = records();
         assert_eq!(
-            recs,
+            records(),
             vec![
                 Violation {
                     size: 32,
@@ -197,5 +242,35 @@ mod tests {
         reset();
         assert_eq!(count(), 0);
         assert!(records().is_empty());
+        assert!(last_backtrace().is_none());
+    }
+
+    #[test]
+    fn first_violation_gets_a_rendered_backtrace() {
+        let _g = lock();
+        reset();
+        set_capture_backtraces(true);
+        record(layout(64, 8));
+        record(layout(128, 8));
+        let (seq, bt) = last_backtrace().expect("backtrace should be captured");
+        assert_eq!(seq, 1, "backtrace belongs to the first violation");
+        assert!(
+            !bt.trim().is_empty(),
+            "captured backtrace should render to a non-empty string"
+        );
+        assert_eq!(count(), 2, "backtrace capture must not double-count");
+        reset();
+    }
+
+    #[test]
+    fn capture_can_be_disabled_and_stays_clean() {
+        let _g = lock();
+        reset();
+        set_capture_backtraces(false);
+        record(layout(64, 8));
+        assert_eq!(count(), 1);
+        assert!(last_backtrace().is_none(), "capture must be off");
+        set_capture_backtraces(true);
+        reset();
     }
 }

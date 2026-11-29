@@ -54,3 +54,21 @@ fn soak_millions_of_cycles_stay_consistent() {
     assert_eq!(recs[0].seq, BATCHES * PLANTED_PER_BATCH - recs.len() + 1);
     hotpath_alloc::violation::reset();
 }
+
+#[test]
+fn planted_alloc_carries_backtrace_of_the_gate_site() {
+    let _g = lock();
+    hotpath_alloc::violation::reset();
+    hotpath_alloc::violation::set_capture_backtraces(true);
+    hotpath_alloc::arm();
+    let _planted: Box<[u8]> = vec![0u8; 4096].into_boxed_slice();
+    hotpath_alloc::disarm();
+    let (seq, bt) = hotpath_alloc::violation::last_backtrace()
+        .expect("violation inside an armed gate must capture a backtrace");
+    assert_eq!(seq, 1);
+    assert!(
+        !bt.trim().is_empty(),
+        "captured backtrace must render non-empty"
+    );
+    hotpath_alloc::violation::reset();
+}
