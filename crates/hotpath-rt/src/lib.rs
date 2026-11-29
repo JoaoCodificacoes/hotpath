@@ -7,6 +7,9 @@ pub mod deny;
 pub mod report;
 pub mod rusage;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "syscalls"))]
+pub mod syscall;
+
 pub use deny::Deny;
 pub use report::GateReport;
 
@@ -14,6 +17,8 @@ struct Armed {
     deny_alloc: bool,
     deny_threads: bool,
     deny_faults: bool,
+    deny_syscalls: bool,
+    syscalls_at_arm: u64,
     threads_at_arm: Option<usize>,
     rusage_at_arm: rusage::Rusage,
     violations_at_arm: usize,
@@ -66,6 +71,20 @@ impl Gate {
                     rusage::Rusage::default()
                 },
                 violations_at_arm: hotpath_alloc::violation::count_thread(),
+                deny_syscalls: deny.contains(&Deny::Syscalls),
+                #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "syscalls"))]
+                syscalls_at_arm: if deny.contains(&Deny::Syscalls) {
+                    syscall::ensure_installed_or_panic();
+                    syscall::hit_count()
+                } else {
+                    0
+                },
+                #[cfg(not(all(
+                    target_os = "linux",
+                    target_arch = "x86_64",
+                    feature = "syscalls"
+                )))]
+                syscalls_at_arm: 0,
             }),
         }
     }

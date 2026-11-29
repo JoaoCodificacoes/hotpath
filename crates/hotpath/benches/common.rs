@@ -52,6 +52,20 @@ pub fn bench_body(c: &mut criterion::Criterion) {
         })
     });
 
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn syscall(nr: i64, a1: usize, a2: usize, a3: usize) -> i64;
+        }
+        c.bench_function("getpid_syscall", |b| {
+            b.iter(|| {
+                // SAFETY: getpid takes no arguments.
+                let pid = unsafe { syscall(39, 0, 0, 0) };
+                sink_val(pid)
+            })
+        });
+    }
+
     c.bench_function("alloc_free_loop_100", |b| {
         b.iter(|| {
             let mut keep: u64 = 0;

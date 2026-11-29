@@ -193,3 +193,39 @@ fn pre_faulted_loop_inside_faults_gate_is_clean_on_minor_faults() {
     );
     assert_eq!(report.major_faults, 0);
 }
+
+#[test]
+fn contended_mutex_blocking_violates_faults_gate() {
+    // Blocking on a contended lock is a futex wait, i.e. a voluntary
+    // context switch: the Faults gate already catches "deny = Locks" for
+    // blocking locks today, with no seccomp/eBPF machinery.
+    let _g = lock();
+    let mutex = std::sync::Arc::new(std::sync::Mutex::new(()));
+    let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let holder_mutex = mutex.clone();
+    let holder_held = held.clone();
+    let holder = std::thread::spawn(move || {
+        let _guard = holder_mutex.lock().unwrap();
+        holder_held.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    });
+    while !held.load(std::sync::atomic::Ordering::SeqCst) {
+        std::thread::yield_now();
+    }
+    let gate = Gate::arm_at("test::futex", &[Deny::Faults]);
+    let panicked = catch_unwind(AssertUnwindSafe(|| {
+        let _guard = mutex.lock().unwrap();
+        gate.check();
+    }));
+    let report = last_report();
+    assert!(
+        panicked.is_err(),
+        "blocking on a contended mutex must violate the Faults gate"
+    );
+    assert!(
+        report.voluntary_csw > 0,
+        "futex wait must show up as a voluntary context switch, got {report}"
+    );
+    drop(mutex);
+    holder.join().unwrap();
+}

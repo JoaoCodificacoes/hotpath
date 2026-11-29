@@ -12,6 +12,9 @@ hotpath-alloc.workspace = true
 hotpath-attr.workspace = true
 hotpath-rt.workspace = true
 
+[features]
+syscalls = ["hotpath-rt/syscalls"]
+
 [dev-dependencies]
 criterion = "0.5"
 hotpath-alloc.workspace = true
@@ -23,3 +26,8 @@ harness = false
 [[bench]]
 name = "system"
 harness = false
+
+[[bench]]
+name = "trap_syscall"
+harness = false
+required-features = ["syscalls"]

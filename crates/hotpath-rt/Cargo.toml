@@ -9,3 +9,6 @@ rust-version.workspace = true
 
 [dependencies]
 hotpath-alloc.workspace = true
+
+[features]
+syscalls = []

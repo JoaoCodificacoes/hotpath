@@ -22,6 +22,11 @@ pub struct GateReport {
     pub major_faults: u64,
     pub voluntary_csw: u64,
     pub involuntary_csw: u64,
+    /// Blocked-syscall hits inside the gate (Syscalls denied): SIGSYS
+    /// deliveries attributed via the thread-local hit counter.
+    pub syscalls_blocked: u64,
+    /// Syscall number of the last blocked hit in the gate, if any.
+    pub last_blocked_syscall: Option<i32>,
     /// Rendered backtrace of the first allocation violation, if captured.
     pub backtrace: Option<String>,
 }
@@ -53,6 +58,15 @@ impl GateReport {
         } else {
             (0, 0, 0, 0)
         };
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "syscalls"))]
+        let (syscalls_blocked, last_blocked_syscall) = if armed.deny_syscalls {
+            let delta = crate::syscall::hit_count().saturating_sub(armed.syscalls_at_arm);
+            (delta, crate::syscall::last_blocked_nr())
+        } else {
+            (0, None)
+        };
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", feature = "syscalls")))]
+        let (syscalls_blocked, last_blocked_syscall) = (0, None);
         let backtrace = if alloc_violations > 0 {
             hotpath_alloc::violation::last_backtrace()
                 .map(|(_, bt)| bt)
@@ -69,6 +83,8 @@ impl GateReport {
             major_faults: major,
             voluntary_csw: vcsw,
             involuntary_csw: ivcsw,
+            syscalls_blocked,
+            last_blocked_syscall,
             backtrace,
         }
     }
@@ -81,6 +97,7 @@ impl GateReport {
             || self.minor_faults > 0
             || self.major_faults > 0
             || self.voluntary_csw > 0
+            || self.syscalls_blocked > 0
     }
 
     pub fn to_json(&self) -> String {
@@ -132,6 +149,12 @@ impl fmt::Display for GateReport {
                 "  context_switches: {} voluntary, {} involuntary (informational)",
                 self.voluntary_csw, self.involuntary_csw
             )?;
+        }
+        if self.syscalls_blocked > 0 {
+            writeln!(f, "  syscalls_blocked: {}", self.syscalls_blocked)?;
+            if let Some(nr) = self.last_blocked_syscall {
+                writeln!(f, "  last_blocked_syscall: {nr}")?;
+            }
         }
         if let Some(bt) = &self.backtrace {
             writeln!(f, "  backtrace (first violation):")?;

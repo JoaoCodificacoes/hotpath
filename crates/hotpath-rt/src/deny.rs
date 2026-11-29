@@ -10,10 +10,16 @@ pub enum Deny {
     /// No page faults or voluntary context switches inside the gate.
     Faults,
     /// No lock acquisition.
-    /// NOT YET ENFORCED (stretch): requires seccomp enforcement (#15) or
-    /// eBPF attribution (#9). Arming a gate with `Locks` denied is an
-    /// acknowledged no-op today.
+    /// Blocking locks are caught today by `Faults` (a futex wait is a
+    /// voluntary context switch); spinlocks are invisible to all current
+    /// gates. Arming a gate with `Locks` denied is an acknowledged no-op
+    /// (see #9).
     Locks,
+    /// No denied syscall from the process manifest
+    /// (`hotpath::syscall::set_deny_list`) inside the gate. Kernel-enforced
+    /// via seccomp TRAP; attribution is per-thread SIGSYS hit deltas.
+    /// Linux x86_64, `syscalls` feature; documented no-op elsewhere.
+    Syscalls,
 }
 
 impl Deny {
@@ -24,6 +30,7 @@ impl Deny {
             "Threads" => Some(Deny::Threads),
             "Faults" => Some(Deny::Faults),
             "Locks" => Some(Deny::Locks),
+            "Syscalls" => Some(Deny::Syscalls),
             _ => None,
         }
     }
@@ -34,6 +41,7 @@ impl Deny {
             Deny::Threads => "Threads",
             Deny::Faults => "Faults",
             Deny::Locks => "Locks",
+            Deny::Syscalls => "Syscalls",
         }
     }
 }

@@ -28,4 +28,6 @@
 
 pub use hotpath_alloc::TrapAlloc;
 pub use hotpath_attr::gate;
+#[cfg(feature = "syscalls")]
+pub use hotpath_rt::syscall;
 pub use hotpath_rt::{report::GateReport, Deny, Gate};

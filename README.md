@@ -26,7 +26,8 @@ fn match_tick(price: u64, qty: u64) -> u64 {
 | `Alloc`    | heap allocation on the gated thread            | trap allocator with a thread-local armed flag |
 | `Threads`  | thread spawn during the gate                   | `/proc/self/task` census (std-only, Linux) |
 | `Faults`   | page faults + voluntary context switches        | `getrusage` thread-scoped deltas (no libc dep) |
-| `Locks`    | not yet enforced — see issue #15 (seccomp) / #9 (eBPF) | |
+| `Syscalls` | syscalls from a process-level deny manifest    | seccomp-BPF `TRAP` + `SIGSYS` attribution (Linux x86_64, `syscalls` feature) |
+| `Locks`    | blocking locks are already caught by `Faults` (futex wait = voluntary csw); spinlocks need perf counters — see #9 | |
 
 ## Design guarantees
 
@@ -45,6 +46,23 @@ fn match_tick(price: u64, qty: u64) -> u64 {
   and your gate cannot be polluted by theirs.
 - **Runtime crates are std-only.** The only dependencies outside `std`
   are `criterion` (dev) and each other.
+
+## Syscall gates (`syscalls` feature)
+
+seccomp filters are irremovable, so enforcement is install-once per
+thread from a process manifest; per-gate semantics come from attribution
+in the `SIGSYS` handler:
+
+```
+hotpath::syscall::set_deny_list(&[hotpath::syscall::Nr::Futex]); // at init
+#[hotpath::gate(deny = Syscalls)]
+fn hot_loop() { ... } // a listed syscall here fails the gate, named in the report
+```
+
+Measured allowed-path cost of the installed filter: indistinguishable
+from no filter at the ~58 ns getpid level (see benches `getpid_syscall`
+in `system` vs `trap_syscall`). Blocking locks are caught by `Faults`
+with no filter at all.
 
 ## CI usage
 

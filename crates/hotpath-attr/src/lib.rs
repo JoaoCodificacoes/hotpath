@@ -35,7 +35,7 @@ fn compile_error(msg: &str, span: Span) -> TokenStream {
     ts
 }
 
-const INVARIANTS: [&str; 4] = ["Alloc", "Threads", "Faults", "Locks"];
+const INVARIANTS: [&str; 5] = ["Alloc", "Threads", "Faults", "Locks", "Syscalls"];
 
 fn parse_deny_attr(attr: TokenStream) -> Result<Vec<String>, String> {
     let toks: Vec<TokenTree> = attr.into_iter().collect();
