@@ -169,7 +169,7 @@ fn run_bench(extra: &[String]) {
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("check") | None => run_check(),
+        Some("check") | None => run_check(&args[1..]),
         Some("bench") => run_bench(&args[1..]),
         Some("help") | Some("--help") | Some("-h") => {
             eprintln!("usage: hotpath-check check   # run cargo test with gate reporting");
@@ -184,7 +184,8 @@ fn main() {
     }
 }
 
-fn run_check() {
+fn run_check(extra: &[String]) {
+    let strict = extra.iter().any(|a| a == "--strict");
     let report_path: PathBuf = env::var("HOTPATH_REPORT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
@@ -233,7 +234,11 @@ fn run_check() {
     }
     println!("hotpath-check: {gates} gate report(s), {violated} violated");
 
-    if violated > 0 {
+    // Intentional gate-fires (anti-vacuity tests) show up as violated
+    // reports; with enforcement on, real violations already failed the
+    // test run. Only --strict fails on reports themselves — that is the
+    // mode for HOTPATH_ENFORCE=0 collect-only runs.
+    if strict && violated > 0 {
         std::process::exit(1);
     }
     if !status.success() {

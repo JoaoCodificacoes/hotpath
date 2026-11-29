@@ -49,7 +49,8 @@ fn match_tick(price: u64, qty: u64) -> u64 {
 ## CI usage
 
 ```
-cargo run -p hotpath-check -- check        # gate-enforced cargo test, exit 1 on any violated gate
+cargo run -p hotpath-check -- check        # gate-enforced cargo test (violations fail via enforcement)
+cargo run -p hotpath-check -- check --strict  # also fail on violated reports (HOTPATH_ENFORCE=0 collect mode)
 cargo run -p hotpath-check -- bench --save # record the perf baseline
 cargo run -p hotpath-check -- bench        # fail on regressions beyond criterion's noise model
 ```
