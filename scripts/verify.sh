@@ -30,4 +30,20 @@ cargo test --workspace --doc || fail "doc tests failed"
 step "workspace lockfile consistency"
 cargo metadata --format-version 1 >/dev/null || fail "cargo metadata failed"
 
+# Soak mode: SOAK_N=<repetitions> scripts/verify.sh
+# Runs the full suite SOAK_N times back to back (default 1). Verification
+# budget is not a constraint: use high counts before milestone completion.
+SOAK_N="${SOAK_N:-1}"
+if [ "$SOAK_N" -gt 1 ]; then
+  step "soak: $SOAK_N full suite repetitions"
+  i=1
+  while [ "$i" -lt "$SOAK_N" ]; do
+    i=$((i + 1))
+    cargo test --workspace --all-features --quiet \
+      || fail "soak repetition $i failed"
+    cargo clippy --workspace --all-targets --all-features --quiet -- -D warnings \
+      || fail "soak clippy repetition $i failed"
+  done
+fi
 printf '\nALL CHECKS PASSED\n'
+

@@ -129,16 +129,16 @@ pub fn records() -> Vec<Violation> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, MutexGuard, OnceLock};
+    use std::sync::{Mutex, MutexGuard};
 
     fn layout(size: usize, align: usize) -> Layout {
         unsafe { Layout::from_size_align_unchecked(size, align) }
     }
 
     // The ring is process-global; serialize tests that touch it.
-    static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
     fn lock() -> MutexGuard<'static, ()> {
-        TEST_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
+        TEST_LOCK.lock().unwrap()
     }
 
     #[test]
