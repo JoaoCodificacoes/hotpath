@@ -140,9 +140,15 @@ pub fn record(layout: Layout) {
             }
             Err(_) => return,
         };
-        if capture_backtraces_enabled() {
+        // Capturing a backtrace while a panic is in flight can deadlock
+        // inside std's panic/backtrace machinery, and the violation has
+        // already been recorded; capture is skipped on the panic path.
+        if capture_backtraces_enabled() && !std::thread::panicking() {
             let bt = Backtrace::force_capture().to_string();
-            if let Ok(mut slot) = BACKTRACE.lock() {
+            // try_lock: a caller may legitimately hold this mutex while
+            // re-entering the allocator (e.g. cloning the stored report
+            // string). Capture stays best-effort and never deadlocks.
+            if let Ok(mut slot) = BACKTRACE.try_lock() {
                 if slot.is_none() {
                     *slot = Some((seq, bt));
                 }

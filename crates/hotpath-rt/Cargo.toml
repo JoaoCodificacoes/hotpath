@@ -8,3 +8,4 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+hotpath-alloc.workspace = true
