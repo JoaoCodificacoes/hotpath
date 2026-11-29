@@ -7,10 +7,19 @@
 //! self-check correctly refuses to run).
 
 /// MSRV-1.65-safe equivalent of std::hint::black_box (which is 1.66):
-/// an observable volatile read the optimizer cannot elide.
+/// an observable volatile read the optimizer cannot elide. Reads a single
+/// byte of the representation — read_volatile(&T) would construct a `T`
+/// by value, and for Drop types (e.g. Vec) dropping that bitwise copy is
+/// a double free.
 #[inline(never)]
 pub fn sink<T: Sized>(x: &T) {
-    unsafe { std::ptr::read_volatile(x) };
+    if std::mem::size_of::<T>() == 0 {
+        return;
+    }
+    let byte = x as *const T as *const u8;
+    let b = unsafe { std::ptr::read_volatile(byte) };
+    let b = b.wrapping_add(0);
+    let _ = b;
 }
 
 /// By-value sink for Copy values.

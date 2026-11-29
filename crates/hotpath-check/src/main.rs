@@ -88,10 +88,89 @@ fn parse_line(line: &str) -> Option<GateLine> {
     Some(GateLine { violated, ..g })
 }
 
+const BASELINE: &str = "hotpath";
+
+/// Decide, from criterion's own statistical verdicts, whether the run
+/// regressed. Criterion classifies each benchmark as "improved", "no
+/// change" (within noise), or "regressed" using its noise model — no
+/// fixed +-N% threshold here, which is what makes the gate
+/// variance-aware rather than flaky.
+fn regressions_in(output: &str) -> Vec<String> {
+    let mut current = String::new();
+    let mut regressed = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let is_noise = trimmed.is_empty()
+            || trimmed.starts_with("time:")
+            || trimmed.starts_with("change:")
+            || trimmed.starts_with('(')
+            || trimmed.starts_with("Performance")
+            || trimmed.starts_with("No change")
+            || trimmed.starts_with("Benchmarking")
+            || trimmed.starts_with("thrpt:")
+            || trimmed.starts_with("warning");
+        if !is_noise {
+            // criterion prints "bench_name   time:   [...]" on one
+            // line; the name is everything before the first "time:".
+            current = trimmed
+                .split("time:")
+                .next()
+                .unwrap_or(trimmed)
+                .trim()
+                .to_string();
+        }
+        if trimmed.starts_with("Performance has regressed") {
+            regressed.push(current.clone());
+        }
+    }
+    regressed
+}
+
+fn run_bench(extra: &[String]) {
+    let save = extra.iter().any(|a| a == "--save");
+    let output = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args([
+            "bench", "-p", "hotpath", "--bench", "system", "--bench", "trap",
+        ])
+        .arg("--")
+        .args(if save {
+            vec!["--save-baseline".to_string(), BASELINE.to_string()]
+        } else {
+            vec!["--baseline".to_string(), BASELINE.to_string()]
+        })
+        .output();
+    let output = match output {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("hotpath-check: failed to spawn cargo bench: {e}");
+            std::process::exit(2);
+        }
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    print!("{stdout}");
+    eprint!("{stderr}");
+    if save {
+        println!("hotpath-check: baseline `{BASELINE}` saved");
+        std::process::exit(0);
+    }
+    let regressed = regressions_in(&stdout);
+    if regressed.is_empty() {
+        println!("hotpath-check: no regressions beyond noise");
+        std::process::exit(0);
+    }
+    println!("hotpath-check: REGRESSED beyond noise:");
+    for b in &regressed {
+        println!("  - {b}");
+    }
+    std::process::exit(1);
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("check") | None => run_check(),
+        Some("bench") => run_bench(&args[1..]),
         Some("help") | Some("--help") | Some("-h") => {
             eprintln!("usage: hotpath-check check   # run cargo test with gate reporting");
             eprintln!(
@@ -207,5 +286,35 @@ mod tests {
         let g = parse_line(line).expect("parses");
         assert_eq!(g.site, "we\"ird\\name");
         assert!(!g.violated);
+    }
+}
+
+#[cfg(test)]
+mod bench_tests {
+    use super::regressions_in;
+
+    const CLEAN: &str = "alloc_64B   time:   [1.0 ns 1.0 ns 1.0 ns]
+                        change: [-1.0% +0.5% +1.0%] (p = 0.5 > 0.05)
+                        No change in performance detected.
+alloc_vec_4k time:   [2.0 ns 2.1 ns 2.2 ns]
+                        change: [+0.1% +0.2% +0.3%] (p = 0.9 > 0.05)
+                        No change in performance detected.";
+
+    const REGR: &str = "alloc_64B   time:   [1.0 ns 1.0 ns 1.0 ns]
+                        change: [+30.0% +31.0% +32.0%] (p = 0.00 < 0.05)
+                        Performance has regressed.
+alloc_vec_4k time:   [2.0 ns 2.1 ns 2.2 ns]
+                        change: [-1.0% +0.2% +1.0%] (p = 0.8 > 0.05)
+                        No change in performance detected.";
+
+    #[test]
+    fn clean_run_has_no_regressions() {
+        assert!(regressions_in(CLEAN).is_empty());
+    }
+
+    #[test]
+    fn regressed_benchmark_is_named() {
+        let r = regressions_in(REGR);
+        assert_eq!(r, vec!["alloc_64B".to_string()]);
     }
 }
